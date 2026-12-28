@@ -99,13 +99,17 @@ ordinary FastAPI app, so middleware or a proxy in front of it does that.
 Client-sent messages get the same treatment on both endpoints: pydantic-ai's
 [`sanitize_messages`](https://pydantic.dev/docs/ai/api/pydantic-ai/messages/#pydantic_ai.messages.sanitize_messages),
 run by the Vercel adapter on `/chat` and by the factory on `/run`'s
-`message_history` and `prompt` parts. It drops system prompts, file URLs
-outside `http`/`https`, file URLs the provider opens with the deployment's
-credentials (Gemini Files, Cloud Storage, YouTube), download hints on file
-URLs, uploaded-file references and a tool call left dangling at the end of a
-history; its docstring says why for each. The factory's part is to keep all of
-that closed, with no switch exposed, and to let a turn stripped down to nothing
-stay an empty turn rather than become an error.
+`message_history` and `prompt` parts. It drops file URLs outside
+`http`/`https`, file URLs the provider opens with the deployment's credentials
+(Gemini Files, Cloud Storage, YouTube), download hints on file URLs,
+uploaded-file references and a tool call left dangling at the end of a history;
+its docstring says why for each. The factory's part is to keep all of that
+closed, with no switch exposed, and to let a turn stripped down to nothing stay
+an empty turn rather than become an error.
+
+A system prompt in the sent messages never reaches the model as one: pydantic-ai
+drops it up to 2.83 and passes it on as text marked as not the application's
+from 2.84. The agent's own `system_prompt=` is put back on every run.
 
 References to state the provider holds, such as response ids, container ids and
 native tool calls, are dropped too, because the provider resolves them with the

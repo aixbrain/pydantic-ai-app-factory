@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_ai import Agent
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, ReinjectSystemPrompt
 from pydantic_ai.messages import (
     FileUrl,
     ModelMessage,
@@ -204,6 +204,10 @@ def agent_router(
     With `detached_runs`, a `/chat` run continues after its client disconnects and is held there until it ends.
     """
     router = APIRouter()
+    # A sent history has lost the agent's own `system_prompt=` to sanitizing, and pydantic-ai adds it only to a
+    # run without history. The `/chat` adapter brings its own copy of this capability; `id=None` as there, so it
+    # does not take the slot of one the agent has.
+    run_capabilities = [ReinjectSystemPrompt[AppDeps](replace_existing=True, id=None), *capabilities]
     request_model = RunRequest[extras_model]  # pyright: ignore[reportInvalidTypeArguments]
 
     @router.post('/chat')
@@ -262,11 +266,11 @@ def agent_router(
         """Run the agent once and return its output as JSON.
 
         A `message_history` on the body is sanitized as the `/chat` adapter sanitizes the messages
-        a frontend sends -- client-sent system prompts, non-http file URLs, dangling tool calls and
-        references to provider state are dropped -- so both transports apply the same trust to the
-        caller. The body's `conversation_id` wins over one the history carries. Without a `prompt`,
-        pydantic-ai sends the request the history ends with again, which is how a client retries a
-        failed run.
+        a frontend sends -- non-http file URLs, dangling tool calls and references to provider state
+        are dropped, and a client-sent system prompt never speaks as one -- so both transports apply
+        the same trust to the caller. The body's `conversation_id` wins over one the history carries.
+        Without a `prompt`, pydantic-ai sends the request the history ends with again, which is how a
+        client retries a failed run.
         """
         prompt = sanitize_prompt(body.prompt) if body.prompt is not None else None
         history = sanitize_history(body.message_history) if body.message_history else None
@@ -278,7 +282,7 @@ def agent_router(
                 deps=deps,
                 message_history=history,
                 conversation_id=body.conversation_id,
-                capabilities=capabilities,
+                capabilities=run_capabilities,
                 metadata=run_metadata(user),
                 usage_limits=resolve_usage_limits(usage_limits, user),
                 timeout=timeout,
