@@ -6,7 +6,7 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ContentFilterError, ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -25,6 +25,11 @@ async def _boom_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIt
 async def _boom_mid_tool_call(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
     yield {0: DeltaToolCall(name='search', json_args='{"q": ')}
     raise ModelHTTPError(status_code=503, model_name='secret-model')
+
+
+async def _refuse_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    yield 'partial'
+    raise ContentFilterError('secret provider response')
 
 
 def _boom_http(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -85,6 +90,20 @@ def test_chat_data_error_chunk_carries_the_safe_message() -> None:
         'message': 'The model is temporarily unavailable.',
         'retryable': True,
     }
+
+
+def test_chat_reports_a_content_filter_refusal_as_an_error() -> None:
+    # pydantic-ai 2.83 and later end this stream without an `ErrorChunk`, so the refusal would look like
+    # a completed answer to a client that does not read the finish reason.
+    agent = Agent(FunctionModel(stream_function=_refuse_stream), deps_type=AppDeps)
+    resp = make_client(agent=agent).post('/chat', json=submit('hi'))
+    message = 'The model provider declined to answer this request.'
+    chunks = [json.loads(line.removeprefix('data: ')) for line in resp.text.splitlines() if line.startswith('data: {')]
+    assert [chunk for chunk in chunks if chunk['type'] in ('data-error', 'error')] == [
+        {'type': 'data-error', 'data': {'code': 'model-refused', 'message': message, 'retryable': False}},
+        {'type': 'error', 'errorText': message},
+    ]
+    assert 'secret provider response' not in resp.text
 
 
 def test_chat_error_stream_still_reports_an_error_finish_reason() -> None:
