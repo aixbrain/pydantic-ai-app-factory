@@ -97,14 +97,26 @@ ordinary FastAPI app, so middleware or a proxy in front of it does that.
 ## What is stripped
 
 Client-sent messages get the same treatment on both endpoints: pydantic-ai's
-[`sanitize_messages`](https://pydantic.dev/docs/ai/api/pydantic-ai/messages/#pydantic_ai.messages.sanitize_messages)
-on its defaults, run by the Vercel adapter on `/chat` and by the factory on
-`/run`'s `message_history` and `prompt` parts. It drops system prompts, file
-URLs outside `http`/`https`, download hints on file URLs, uploaded-file
-references and a tool call left dangling at the end of a history; its docstring
-says why for each. The factory's part is to keep all of that closed, with no
-switch exposed, and to let a turn stripped down to nothing stay an empty turn
-rather than become an error.
+[`sanitize_messages`](https://pydantic.dev/docs/ai/api/pydantic-ai/messages/#pydantic_ai.messages.sanitize_messages),
+run by the Vercel adapter on `/chat` and by the factory on `/run`'s
+`message_history` and `prompt` parts. It drops file URLs outside
+`http`/`https`, file URLs the provider opens with the deployment's credentials
+(Gemini Files, Cloud Storage, YouTube), download hints on file URLs,
+uploaded-file references and a tool call left dangling at the end of a history;
+its docstring says why for each. The factory's part is to keep all of that
+closed, with no switch exposed, and to let a turn stripped down to nothing stay
+an empty turn rather than become an error.
+
+A system prompt in the sent messages never reaches the model as one: pydantic-ai
+drops it up to 2.83 and passes it on as text marked as not the application's
+from 2.84. The agent's own `system_prompt=` is put back in front of a sent
+history. On `/run`, a feature that loads the history itself has to keep that
+prompt in what it loads, or the agent uses `instructions=`, which every run adds.
+
+References to state the provider holds, such as response ids, container ids and
+native tool calls, are dropped too, because the provider resolves them with the
+deployment's credentials and a client could name another user's. A run on a sent
+history therefore does not continue an earlier turn's code execution container.
 
 Sanitizing does not judge content. A client that owns its history can make the
 assistant or a tool appear to have said anything, so a tool with side effects

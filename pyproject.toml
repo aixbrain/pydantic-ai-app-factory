@@ -21,8 +21,9 @@ classifiers = [
 dependencies = [
     # 0.137 is the first release whose `include_router` keeps a feature router's mounts.
     "fastapi>=0.137",
-    # 2.62 is the first release with `ModelAuthenticationError` and `ModelRequestRejectedError`, which `to_agent_error` maps by category.
-    "pydantic-ai-slim>=2.62,<3",
+    # 2.82 is the first release whose `sanitize_messages` can drop client-sent references to provider state. Below 2.80 it
+    # also lets client URLs into the provider's file storage through (GHSA-hhg5-78fg-8wp7).
+    "pydantic-ai-slim>=2.82,<3",
 ]
 
 [project.optional-dependencies]

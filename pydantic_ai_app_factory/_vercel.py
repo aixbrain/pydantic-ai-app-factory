@@ -28,17 +28,16 @@ class VercelEventStream(VercelAIEventStream[AppDeps, Any]):
         agent_error = to_agent_error(error, self.error_handlers)
         log_agent_error(agent_error, error, 'agent run')
         # Delegate, so the base's own error handling still runs -- it flushes tool calls whose input
-        # was streamed but never announced, and sets the error finish reason. Only the chunk that
-        # would leak `str(error)` is swapped.
+        # was streamed but never announced, and sets the finish reason. Its `ErrorChunk` would leak
+        # `str(error)`, and it sends none for a `ContentFilterError`, so both chunks below are ours.
         async for chunk in super().on_error(error):
-            if isinstance(chunk, ErrorChunk):
-                # The message is user-safe by contract, so the machine-readable chunk carries it too:
-                # a client keying on `data-error` renders the failure without stitching two chunks
-                # back together. The `ErrorChunk` stays for SDK consumers that only understand it.
-                yield DataChunk(type='data-error', data=error_body(agent_error))
-                yield ErrorChunk(error_text=agent_error.message)
-            else:
+            if not isinstance(chunk, ErrorChunk):
                 yield chunk
+        # The message is user-safe by contract, so the machine-readable chunk carries it too: a client
+        # keying on `data-error` renders the failure without stitching two chunks back together. The
+        # `ErrorChunk` stays for SDK consumers that only understand it.
+        yield DataChunk(type='data-error', data=error_body(agent_error))
+        yield ErrorChunk(error_text=agent_error.message)
 
     async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
         # The base ends the stream with an `abort` chunk, which `useChat` does not report as an error;
