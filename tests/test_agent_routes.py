@@ -21,6 +21,8 @@ from pydantic_ai.messages import (
     ModelMessagesTypeAdapter,
     ModelRequest,
     ModelResponse,
+    NativeToolCallPart,
+    NativeToolReturnPart,
     SystemPromptPart,
     TextPart,
     ToolCallPart,
@@ -213,6 +215,32 @@ def test_run_strips_a_dangling_client_sent_tool_call() -> None:
     assert resp.status_code == 200
     assert _prompts(seen[0]) == ['hi', 'again']
     assert not [part for m in seen[0] for part in m.parts if isinstance(part, ToolCallPart)]
+
+
+def test_run_strips_client_sent_references_to_provider_state() -> None:
+    # The provider resolves these ids with the deployment's credentials, whoever's state they name.
+    seen: list[list[ModelMessage]] = []
+    history = _wire(
+        ModelRequest(parts=[UserPromptPart(content='hi')]),
+        ModelResponse(
+            parts=[
+                NativeToolCallPart(tool_name='code_execution', args={}, tool_call_id='n1', id='srv_1'),
+                NativeToolReturnPart(tool_name='code_execution', content={}, tool_call_id='n1'),
+                TextPart(content='hello', id='msg_1', provider_name='openai'),
+            ],
+            provider_name='openai',
+            provider_response_id='resp_1',
+            provider_details={'conversation_id': 'conv_1', 'container_id': 'cntr_1'},
+            state='suspended',
+        ),
+    )
+
+    resp = make_client(agent=_capturing_agent(seen)).post('/run', json={'prompt': 'again', 'message_history': history})
+
+    assert resp.status_code == 200
+    [response] = [m for m in seen[0] if isinstance(m, ModelResponse)]
+    assert response.parts == [TextPart(content='hello', provider_name='openai')]
+    assert (response.provider_response_id, response.provider_details, response.state) == (None, None, 'complete')
 
 
 def test_run_without_a_prompt_resumes_the_trailing_request() -> None:

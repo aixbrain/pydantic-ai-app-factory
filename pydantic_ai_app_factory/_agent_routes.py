@@ -5,6 +5,7 @@
 
 import inspect
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Annotated, Any, Generic, TypeVar
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from pydantic_ai.messages import (
     FileUrl,
     ModelMessage,
     ModelRequest,
+    ModelResponse,
     UserContent,
     UserPromptPart,
     sanitize_messages,
@@ -119,6 +121,21 @@ class RunResponse(BaseModel):
 def run_metadata(user: UserContext) -> dict[str, Any]:
     """Attributes identifying the caller on the agent run span."""
     return {'user_id': user.user_id, 'tenant_id': user.tenant_id}
+
+
+def sanitize_history(history: list[ModelMessage]) -> list[ModelMessage]:
+    """The sent history, held to what a frontend can send on `/chat`.
+
+    The provider resolves the ids in a history with the deployment's credentials, so a caller must not
+    name one. `sanitize_messages` drops those on the parts and leaves those on the response, because the
+    `/chat` protocol cannot carry them; pydantic-ai's wire form can, so they are reset here.
+    """
+    return [
+        replace(message, provider_response_id=None, provider_details=None, state='complete')
+        if isinstance(message, ModelResponse)
+        else message
+        for message in sanitize_messages(history, strip_provider_part_state=True)
+    ]
 
 
 def sanitize_prompt(prompt: str | list[UserContent]) -> str | Sequence[UserContent]:
@@ -245,13 +262,14 @@ def agent_router(
         """Run the agent once and return its output as JSON.
 
         A `message_history` on the body is sanitized as the `/chat` adapter sanitizes the messages
-        a frontend sends -- client-sent system prompts, non-http file URLs and dangling tool calls
-        are dropped -- so both transports apply the same trust to the caller. The body's
-        `conversation_id` wins over one the history carries. Without a `prompt`, pydantic-ai sends
-        the request the history ends with again, which is how a client retries a failed run.
+        a frontend sends -- client-sent system prompts, non-http file URLs, dangling tool calls and
+        references to provider state are dropped -- so both transports apply the same trust to the
+        caller. The body's `conversation_id` wins over one the history carries. Without a `prompt`,
+        pydantic-ai sends the request the history ends with again, which is how a client retries a
+        failed run.
         """
         prompt = sanitize_prompt(body.prompt) if body.prompt is not None else None
-        history = sanitize_messages(body.message_history) if body.message_history else None
+        history = sanitize_history(body.message_history) if body.message_history else None
         try:
             require_accepted([*message_media_types(history or ()), *content_media_types(prompt or ())])
             deps = await resolve_deps(deps_builder, request, user, body.extras.model_dump(), expected_deps)
