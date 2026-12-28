@@ -109,7 +109,9 @@ an empty turn rather than become an error.
 
 A system prompt in the sent messages never reaches the model as one: pydantic-ai
 drops it up to 2.83 and passes it on as text marked as not the application's
-from 2.84. The agent's own `system_prompt=` is put back on every run.
+from 2.84. The agent's own `system_prompt=` is put back in front of a sent
+history. On `/run`, a feature that loads the history itself has to keep that
+prompt in what it loads, or the agent uses `instructions=`, which every run adds.
 
 References to state the provider holds, such as response ids, container ids and
 native tool calls, are dropped too, because the provider resolves them with the

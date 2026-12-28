@@ -217,6 +217,56 @@ def test_run_keeps_the_agents_own_system_prompt_on_a_sent_history() -> None:
     assert _prompts(seen[1]) == ['hi', 'again']
 
 
+def test_run_keeps_the_system_messages_of_a_history_a_feature_loads() -> None:
+    # The feature loads during the run, so its messages must not be taken for the agent's own system prompt.
+    @dataclass
+    class LoadHistory(AbstractCapability[AppDeps]):
+        async def before_run(self, ctx: RunContext[AppDeps]) -> None:
+            stored = ModelRequest(parts=[SystemPromptPart(content='summary'), UserPromptPart(content='earlier')])
+            ctx.messages[:] = [stored, ModelResponse(parts=[TextPart(content='ok')]), *ctx.messages[-1:]]
+
+    class Memory(Feature):
+        name = 'memory'
+
+        def capabilities(self) -> list[AbstractCapability[AppDeps]]:
+            return [LoadHistory()]
+
+    seen: list[list[ModelMessage]] = []
+
+    resp = make_client(agent=_capturing_agent(seen), features=[Memory()]).post('/run', json={'prompt': 'hi'})
+
+    assert resp.status_code == 200
+    assert _prompts(seen[0]) == ['earlier', 'hi']
+    assert [p.content for m in seen[0] for p in m.parts if isinstance(p, SystemPromptPart)] == ['summary']
+
+
+def test_run_without_history_renders_a_dynamic_system_prompt_once() -> None:
+    # A prompt that changes between the model requests of one run misses the provider's prompt cache.
+    rendered: list[str] = []
+    seen: list[list[str]] = []
+
+    async def call_a_tool_first(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append([p.content for m in messages for p in m.parts if isinstance(p, SystemPromptPart)])
+        return ModelResponse(parts=[ToolCallPart(tool_name='look_up') if len(seen) == 1 else TextPart(content='ok')])
+
+    def numbered() -> str:
+        rendered.append(f'prompt {len(rendered) + 1}')
+        return rendered[-1]
+
+    def look_up() -> str:
+        return 'found'
+
+    agent = Agent(FunctionModel(call_a_tool_first), deps_type=AppDeps)
+    agent.system_prompt(numbered)
+    agent.tool_plain(look_up)
+
+    resp = make_client(agent=agent).post('/run', json={'prompt': 'hi'})
+
+    assert resp.status_code == 200
+    assert seen == [['prompt 1'], ['prompt 1']]
+    assert rendered == ['prompt 1']
+
+
 def test_run_strips_a_dangling_client_sent_tool_call() -> None:
     seen: list[list[ModelMessage]] = []
     history = _wire(

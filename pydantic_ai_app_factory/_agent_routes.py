@@ -204,10 +204,11 @@ def agent_router(
     With `detached_runs`, a `/chat` run continues after its client disconnects and is held there until it ends.
     """
     router = APIRouter()
-    # A sent history has lost the agent's own `system_prompt=` to sanitizing, and pydantic-ai adds it only to a
-    # run without history. The `/chat` adapter brings its own copy of this capability; `id=None` as there, so it
-    # does not take the slot of one the agent has.
-    run_capabilities = [ReinjectSystemPrompt[AppDeps](replace_existing=True, id=None), *capabilities]
+    # `/run` adds this only to a sent history, which has lost the agent's own `system_prompt=` to sanitizing. Without
+    # one pydantic-ai adds the prompt itself, and this capability would mistake a system message at the head of a
+    # history a feature loads for that prompt and remove it. The `/chat` adapter brings its own copy; `id=None` as
+    # there, so it does not take the slot of one the agent has.
+    reinject_system_prompt = ReinjectSystemPrompt[AppDeps](replace_existing=True, id=None)
     request_model = RunRequest[extras_model]  # pyright: ignore[reportInvalidTypeArguments]
 
     @router.post('/chat')
@@ -282,7 +283,7 @@ def agent_router(
                 deps=deps,
                 message_history=history,
                 conversation_id=body.conversation_id,
-                capabilities=run_capabilities,
+                capabilities=[reinject_system_prompt, *capabilities] if history else capabilities,
                 metadata=run_metadata(user),
                 usage_limits=resolve_usage_limits(usage_limits, user),
                 timeout=timeout,
